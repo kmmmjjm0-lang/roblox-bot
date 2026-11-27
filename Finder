@@ -1,0 +1,149 @@
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local Players = game:GetService("Players")
+
+-- ================= [ الإعدادات - املأ الفراغات هنا ] =================
+local WEBHOOK_URL = "رابط_ويب_هوك_ديسكورد_هنا" -- (اختياري)
+local FIREBASE_URL = "https://ahmed-2453f-default-rtdb.firebaseio.com/servers.json"
+local SCRIPT_URL = "رابط_الـ_Raw_لهذا_السكربت_على_Pastefy"
+local MIN_SCAN_VALUE = 0 -- 0 يعني البوتات تجمع الكل والواجهة بأساسيك تصفية براحتك
+-- ===================================================================
+
+local req = (syn and syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or request
+
+-- دالة تحويل النصوص المالية (مثل 10M/s أو 1.5B/sec) إلى أرقام فعلية صحيحة
+local function parseMoney(str)
+    if not str then return 0 end
+    local cleanStr = str:gsub(",", ""):upper()
+    local num = tonumber(cleanStr:match("[%d%.]+")) or 0
+    if cleanStr:find("B") then return num * 1e9
+    elseif cleanStr:find("M") then return num * 1e6
+    elseif cleanStr:find("K") then return num * 1e3
+    end
+    return num
+end
+
+-- فحص القواعد داخل الماب (workspace.Plots) للبحث عن الإنتاج بالثانية
+local function scanServer()
+    local foundItems = {}
+    local plotsFolder = workspace:FindFirstChild("Plots")
+    
+    if plotsFolder then
+        for _, plot in ipairs(plotsFolder:GetChildren()) do
+            -- تجاهل قاعدة البوت نفسه
+            local owner = plot:FindFirstChild("Owner")
+            if owner and tostring(owner.Value) == Players.LocalPlayer.Name then
+                continue
+            end
+
+            for _, desc in ipairs(plot:GetDescendants()) do
+                if desc:IsA("TextLabel") and desc.Visible and (desc.Text:find("/s") or desc.Text:find("SEC") or desc.Text:find("%$")) then
+                    local val = parseMoney(desc.Text)
+                    if val >= MIN_SCAN_VALUE then
+                        local itemName = "Brainrot"
+                        local parentGui = desc.Parent
+                        if parentGui then
+                            for _, sibling in ipairs(parentGui:GetChildren()) do
+                                if sibling:IsA("TextLabel") and sibling ~= desc and not sibling.Text:find("%$") and not sibling.Text:find("/") and #sibling.Text > 2 then
+                                    itemName = sibling.Text
+                                    break
+                                end
+                            end
+                        end
+
+                        table.insert(foundItems, {
+                            name = itemName,
+                            moneyText = desc.Text,
+                            moneyValue = val
+                        })
+                    end
+                end
+            end
+        end
+    end
+    return foundItems
+end
+
+-- إرسال البيانات لديسكورد و Firebase
+local function reportData(items)
+    if #items == 0 then return end
+    
+    local descText = ""
+    for _, item in ipairs(items) do
+        descText = descText .. "• **" .. item.name .. "** — `" .. item.moneyText .. "`\n"
+    end
+
+    -- 1. الإرسال إلى ديسكورد (إذا كان الرابط موجوداً)
+    if WEBHOOK_URL ~= "" and WEBHOOK_URL:find("http") then
+        pcall(function()
+            req({
+                Url = WEBHOOK_URL,
+                Method = "POST",
+                Headers = {["Content-Type"] = "application/json"},
+                Body = HttpService:JSONEncode({
+                    embeds = {{
+                        title = "🚨 تم رصد Brainrot بإنتاج عالي!",
+                        description = descText .. "\n**عدد اللاعبين:** `" .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers .. "`\n**Job ID:**\n```" .. game.JobId .. "```",
+                        color = 16753920
+                    }}
+                })
+            })
+        end)
+    end
+
+    -- 2. الإرسال إلى Firebase لقاعدة البيانات المركزية
+    if FIREBASE_URL ~= "" and FIREBASE_URL:find("http") then
+        pcall(function5 or function()
+            req({
+                Url = FIREBASE_URL,
+                Method = "POST",
+                Headers = {["Content-Type"] = "application/json"},
+                Body = HttpService:JSONEncode({
+                    jobId = game.JobId,
+                    timestamp = os.time(),
+                    players = #Players:GetPlayers() .. "/" .. Players.MaxPlayers,
+                    items = items
+                })
+            })
+        end)
+    end
+end
+
+-- الانتقال للسيرفر التالي وإعادة حقن السكربت تلقائياً
+local function serverHop()
+    if queue_on_teleport and SCRIPT_URL:find("http") then
+        queue_on_teleport('loadstring(game:HttpGet("' .. SCRIPT_URL .. '"))()')
+    end
+    
+    local api = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
+    local success, response = pcall(function()
+        return req({Url = api, Method = "GET"})
+    end)
+    
+    if success and response and response.Body then
+        local data = HttpService:JSONDecode(response.Body)
+        if data and data.data then
+            local servers = data.data
+            -- خلط السيرفرات عشوائياً لمنع تكرار دخول البوتات لنفس المكان
+            for i = #servers, 2, -1 do
+                local j = math.random(i)
+                servers[i], servers[j] = servers[j], servers[i]
+            end
+
+            for _, server in ipairs(servers) do
+                if server.playing < (server.maxPlayers - 1) and server.id ~= game.JobId then
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, server.id, Players.LocalPlayer)
+                    task.wait(3)
+                end
+            end
+        end
+    end
+end
+
+-- التشغيل التلقائي عند دخول البوت
+if not game:IsLoaded() then game.Loaded:Wait() end
+task.wait(4) -- انتظار تحميل الماب والقواعد
+local results = scanServer()
+reportData(results)
+task.wait(1)
+serverHop()
